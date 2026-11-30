@@ -35,11 +35,13 @@ CREATE TABLE IF NOT EXISTS gtfs_schedule_stop_times (
  departure_seconds INTEGER, timepoint INTEGER NOT NULL, pickup_type INTEGER NOT NULL,
  PRIMARY KEY(trip_id, stop_sequence)
 );
-CREATE INDEX IF NOT EXISTS gtfs_schedule_departures
- ON gtfs_schedule_stop_times(stop_id, departure_seconds);
 CREATE TABLE IF NOT EXISTS gtfs_schedule_meta (
  id INTEGER PRIMARY KEY CHECK(id=1), snapshot_id TEXT NOT NULL, profile TEXT NOT NULL
 );
+"""
+PUBLISHED_INDEX_SCHEMA = """
+CREATE INDEX IF NOT EXISTS gtfs_schedule_departures
+ ON gtfs_schedule_stop_times(stop_id, departure_seconds);
 """
 
 
@@ -47,7 +49,9 @@ def publish_schedule(database_path: Path, staged_path: Path, *, snapshot_id: str
     with closing(connect(database_path)) as conn:
         conn.execute("PRAGMA journal_mode=WAL")
         conn.executescript(SCHEMA)
+        conn.executescript(PUBLISHED_INDEX_SCHEMA)
         conn.execute("ATTACH DATABASE ? AS staged", (str(staged_path),))
+        committed = False
         try:
             conn.execute("BEGIN IMMEDIATE")
             # Upgrade existing volumes in the same transaction as publication.
@@ -62,15 +66,19 @@ def publish_schedule(database_path: Path, staged_path: Path, *, snapshot_id: str
                 # the existing six departure columns, without a DB migration.
                 selected = STOP_TIME_COLUMNS if table == "stop_times" else STOP_COLUMNS if table == "stops" else "*"
                 columns = f"({selected})" if selected != "*" else ""
-                conn.execute(f"INSERT INTO gtfs_schedule_{table}{columns} SELECT {selected} FROM staged.gtfs_schedule_{table}")
+                where = " WHERE departure_seconds IS NOT NULL" if table == "stop_times" else ""
+                conn.execute(f"INSERT INTO gtfs_schedule_{table}{columns} SELECT {selected} FROM staged.gtfs_schedule_{table}{where}")
             conn.execute("DELETE FROM gtfs_schedule_meta")
             conn.execute("INSERT INTO gtfs_schedule_meta VALUES (1, ?, ?)", (snapshot_id, profile))
             conn.commit()
+            committed = True
         except BaseException:
             conn.rollback()
             raise
         finally:
             conn.execute("DETACH DATABASE staged")
+        if committed:
+            conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
 
 
 def require_snapshot(conn: sqlite3.Connection, snapshot_id: str, profile: str) -> None:

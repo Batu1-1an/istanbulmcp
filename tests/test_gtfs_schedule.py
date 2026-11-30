@@ -418,11 +418,19 @@ async def test_nearby_sorted_departures_and_untimed_no_pickup_not_returned(tmp_p
     f = feed(tmp_path)
     async with f.http:
         result = await f.service.next_departures(lat=41.01917, lon=28.684353, at=AT, limit=20)
+        status = await f.service.snapshot_status()
     assert result["ok"], result
     rows = result["data"]
     assert rows == sorted(rows, key=lambda r: (r["scheduled_departure"], r["stop_id"], r["trip_id"]))
     assert all(r["pickup_type"] != 1 and r["scheduled_departure"] and r["distance_m"] is not None for r in rows)
     assert any("untimed" in w for w in result["warnings"])
+    assert status["ok"] and status["data"][0]["rows"]["stop_times"] == 23
+    assert status["data"][0]["untimed_total"] == 1
+    with connect(f.service.settings.database_path) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM gtfs_schedule_stop_times").fetchone()[0] == 22
+        assert conn.execute("SELECT COUNT(*) FROM gtfs_schedule_stop_times WHERE departure_seconds IS NULL").fetchone()[0] == 0
+        indexes = {row[1] for row in conn.execute("PRAGMA index_list(gtfs_schedule_stop_times)").fetchall()}
+        assert "gtfs_schedule_departures" in indexes
 
 
 @pytest.mark.asyncio
