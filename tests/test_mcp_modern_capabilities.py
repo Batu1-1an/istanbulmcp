@@ -79,7 +79,8 @@ def test_brand_icons_and_server_card_endpoints_are_served():
             assert preflight.headers["access-control-allow-origin"] == "*"
             body = card.json()
             assert body["name"] == "io.github.Batu1-1an/istanbul-mcp"
-            assert "2026-07-28" in body["protocolVersions"]
+            assert body["protocolVersions"] == ["2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26"]
+            assert body["remotes"][0]["supportedProtocolVersions"] == body["protocolVersions"]
             assert body["authentication"]["required"] is False
             assert body["icons"][0]["src"].endswith("/icon.png")
             assert "io.modelcontextprotocol/ui" in body["capabilities"]["extensions"]

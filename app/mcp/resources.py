@@ -8,6 +8,7 @@ from mcp.server import MCPServer
 
 from app.core.envelope import Freshness, ResponseEnvelope, Source, success_envelope
 from app.core.settings import Settings
+from app.mcp.manifest import build_tool_manifest
 from app.services.places import _DISTRICT_DISPLAY_NAMES, _PLACES, normalize_place, resolve_district
 
 # Canonical public references only. Deployment overrides can contain credentials
@@ -111,11 +112,17 @@ def register_resources(server: MCPServer, settings: Settings) -> None:
         mime_type="application/json",
     )
     async def coverage() -> str:
-        actual_tools = {tool.name for tool in await server.list_tools()}
+        listed_tools = await server.list_tools()
+        actual_tools = {tool.name for tool in listed_tools}
+        manifest = build_tool_manifest(listed_tools, instructions=server.instructions)
         return _document(
             "Istanbul MCP configured coverage; upstream health not checked.",
             _coverage(settings, actual_tools),
-            limits=[f"tool_count={len(actual_tools)}", f"max_radius_m={settings.max_radius_m}"],
+            limits=[
+                f"tool_count={len(actual_tools)}",
+                f"manifest_sha256={manifest['manifest_sha256']}",
+                f"max_radius_m={settings.max_radius_m}",
+            ],
         )
 
     @server.resource(

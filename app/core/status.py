@@ -7,6 +7,7 @@ from typing import Any
 from app.connectors.ibb_relay import relay_health_snapshot
 from app.core.settings import Settings
 from app.core.source_cache import source_cache_snapshot
+from app.mcp.manifest import build_tool_manifest, manifest_summary
 import app.mcp.server as handlers
 from app.storage.db import public_readiness, readiness
 
@@ -54,8 +55,11 @@ TOOL_SOURCES = {
 
 
 def build_status(settings: Settings, *, abuse_guard: dict[str, Any] | None = None, tools=None,
-                 tool_metrics: dict[str, Any] | None = None) -> dict[str, Any]:
-    inventory = _tool_inventory(tools or [])
+                 tool_metrics: dict[str, Any] | None = None,
+                 instructions: str | None = None) -> dict[str, Any]:
+    tool_list = list(tools or [])
+    inventory = _tool_inventory(tool_list)
+    tool_manifest = manifest_summary(build_tool_manifest(tool_list, instructions=instructions))
     return {
         "ok": True,
         "service": settings.app_name,
@@ -222,6 +226,7 @@ def build_status(settings: Settings, *, abuse_guard: dict[str, Any] | None = Non
         "ibb_relay": relay_health_snapshot(enabled=bool(settings.ibb_relay_base_url and settings.ibb_relay_token)),
         "database": public_readiness(readiness(settings.database_path)),
         "source_cache": source_cache_snapshot(),
+        "tool_manifest": tool_manifest,
         "tool_count": len(inventory),
         "tools": inventory,
     }

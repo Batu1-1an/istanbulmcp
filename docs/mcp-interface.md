@@ -21,7 +21,7 @@ Aynı `/mcp/` endpoint'i iki dönemi birlikte sunar:
 
 | Yol | Davranış | Doğrulama |
 |---|---|---|
-| Legacy | `initialize`, ardından tools/resources/prompts çağrıları | `2025-03-26` ve `2025-11-25` handshake testleri |
+| Legacy | `initialize`, ardından tools/resources/prompts çağrıları | `2025-03-26`, `2025-06-18` ve `2025-11-25` handshake testleri |
 | Modern | `2026-07-28`; her istekte sürüm/capabilities metadata'sı; `server/discover` | Handshake olmadan HTTP discovery, listeleme, okuma ve tool çağrıları |
 
 Sunucu **geçişten önce de stateless** idi. Legacy istemciler için

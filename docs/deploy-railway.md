@@ -226,11 +226,12 @@ The final command should return HTTP `400` with JSON-RPC error code `-32600`.
 Run the opt-in live regression suite after production deploys:
 
 ```bash
+python -m scripts.tool_contract --diff-live "$BASE_URL/mcp/"
 RUN_LIVE_MCP_TESTS=1 pytest tests/live
 python scripts/live_mcp_uat.py --base-url "$BASE_URL/mcp/"
 ```
 
-The script writes timestamped JSON and Markdown reports under `.planning/reports/`.
+`scripts.tool_contract --diff-live` compares the local production-profile manifest (`tools_sha256`, `instructions_sha256`, `manifest_sha256`, and 3-class breaking/behavioral/additive diff) against the live `/mcp/` endpoint using the `2025-06-18` handshake. The UAT script writes timestamped JSON and Markdown reports under `.planning/reports/`.
 
 ## Etkinlik katmanını yayımlama
 
@@ -270,5 +271,11 @@ gerçek gerekçesine göre düzeltin. Bu durumu görmeden onay/ret veya dağıt�
 tamamlandığı iddia edilmemelidir. Yayımlanmış eklenti için custom MCP Refresh
 akışını zorunlu yeni sürüm/yeniden yayın işlemiyle karıştırmayın. Mevcut yayını
 araç güncellemesi için kaldırmayın.
+
+Release sonrası portal kontrol listesi (kayda geçirin):
+- Production `manifest_sha256` (`/status` → `tool_manifest.sha256` veya `python -m scripts.tool_contract --diff-live`).
+- OpenAI portalında görülen araç sayısı ve yeni/değişen araç adları.
+- Held / passed inceleme durumu ve kontrol tarihi.
+- Custom MCP bağlantısı kullanan kullanıcılar için hatırlatma: **Plugins → Manage → Refresh → yeni aksiyonları aç → yeni sohbet**.
 
 Kaynak: [OpenAI ongoing maintenance](https://developers.openai.com/plugins/deploy/app-review#ongoing-maintenance).

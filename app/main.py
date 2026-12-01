@@ -69,6 +69,7 @@ async def status(request):
         abuse_guard=abuse_guard,
         tools=tools,
         tool_metrics=telemetry.snapshot() if telemetry is not None else None,
+        instructions=request.app.state.mcp_server.instructions,
     )
     return JSONResponse(payload)
 

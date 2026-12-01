@@ -1,10 +1,17 @@
 import asyncio
+import json
 
 import pytest
 from mcp.server.mcpserver.exceptions import ToolError
 
+from app.core.envelope import ResponseEnvelope
 from app.core.settings import Settings
-from app.mcp.registry import DEFAULT_TOOL_NAMES, create_mcp_server
+from app.mcp.registry import (
+    DEFAULT_TOOL_NAMES,
+    LEGACY_TOOL_NAMES,
+    LEGACY_TOOL_REPLACEMENTS,
+    create_mcp_server,
+)
 
 # Every tool name that production has ever listed. Clients cache tools/list, so
 # a name may leave the listing but must stay callable; never delete entries here.
@@ -42,6 +49,26 @@ def test_retired_names_are_callable_but_not_listed_by_default():
     assert {"istanbul_parking_nearby", "istanbul_ferry_schedules"} <= server.callable_tool_names() - listed(server)
 
 
+def test_tools_list_preserves_deterministic_order():
+    default_server = create_mcp_server(Settings())
+    first_default = [tool.name for tool in asyncio.run(default_server.list_tools())]
+    second_default = [tool.name for tool in asyncio.run(default_server.list_tools())]
+    assert first_default == second_default == list(DEFAULT_TOOL_NAMES)
+
+    prod_server = create_mcp_server(Settings(events_enabled=True, gtfs_schedule_enabled=True))
+    expected_prod = [
+        *DEFAULT_TOOL_NAMES,
+        "istanbul_events_search",
+        "istanbul_event_detail",
+        "istanbul_events_plan",
+        "istanbul_next_departures",
+        "istanbul_gtfs_snapshot_status",
+    ]
+    first_prod = [tool.name for tool in asyncio.run(prod_server.list_tools())]
+    second_prod = [tool.name for tool in asyncio.run(prod_server.list_tools())]
+    assert first_prod == second_prod == expected_prod
+
+
 def test_hidden_alias_runs_through_the_mcp_call_path(monkeypatch):
     from app.mcp import server as handlers
 
@@ -52,7 +79,33 @@ def test_hidden_alias_runs_through_the_mcp_call_path(monkeypatch):
     server = create_mcp_server(Settings())
     result = asyncio.run(server.call_tool("istanbul_parking_nearby", {"lat": 41.0, "lon": 29.0}))
 
-    assert "parking alias" in str(result)
+    payload = json.loads(result.content[0].text)
+    assert payload["summary"] == "parking alias"
+    assert any("Deprecated tool alias 'istanbul_parking_nearby'" in w for w in payload["warnings"])
+    assert any("istanbul_nearby(kind='parking'" in w for w in payload["warnings"])
+
+
+def test_structured_hidden_alias_attaches_deprecation_warning_preserving_envelope(monkeypatch):
+    from app.mcp import server as handlers
+
+    async def istanbul_nobetci_eczane_nearby(lat: float, lon: float, radius_m: int = 1000, limit: int | None = None) -> dict:
+        return {"ok": True, "summary": "pharmacy alias", "data": [], "freshness": {"status": "fresh"}}
+
+    monkeypatch.setattr(handlers, "istanbul_nobetci_eczane_nearby", istanbul_nobetci_eczane_nearby)
+    hidden_server = create_mcp_server(Settings())
+    result = asyncio.run(hidden_server.call_tool("istanbul_nobetci_eczane_nearby", {"lat": 41.0, "lon": 29.0}))
+    assert result.structured_content == json.loads(result.content[0].text)
+    ResponseEnvelope.model_validate(result.structured_content)
+    assert any("Deprecated tool alias 'istanbul_nobetci_eczane_nearby'" in w for w in result.structured_content["warnings"])
+
+    # Explicit legacy mode lists the tool, so no hidden-alias deprecation warning is appended.
+    legacy_server = create_mcp_server(Settings(mcp_legacy_tools_enabled=True))
+    legacy_result = asyncio.run(legacy_server.call_tool("istanbul_nobetci_eczane_nearby", {"lat": 41.0, "lon": 29.0}))
+    assert not any("Deprecated tool alias" in w for w in legacy_result.structured_content["warnings"])
+
+
+def test_every_legacy_tool_has_documented_replacement():
+    assert set(LEGACY_TOOL_REPLACEMENTS) == set(LEGACY_TOOL_NAMES)
 
 
 def test_unknown_tool_error_tells_clients_to_refresh_the_list():

@@ -40,13 +40,33 @@ birbirini dışlayan argümanlar sessizce yok sayılmaz.
 İstemciler `tools/list` sonucunu saklar ve sunucu güncellendiğinde her zaman
 yenilemez. Bu yüzden üretimde bir kez listelenmiş her ad, varsayılan listede
 görünmese de **çağrılabilir kalır**: 17 eski ad ve kapalı ferry aracı gizli takma
-ad olarak kayıtlıdır. Listede olmayan bir ad çağrılırsa hata mesajı istemciden
-`tools/list` çağrısını yenilemesini ister ve güncel araçları sayar.
+ad olarak kayıtlıdır. Gizli legacy bir ad çağrıldığında yanıtın `warnings`
+listesine yeni canonical aracı işaret eden kısa bir deprecation uyarısı eklenir
+(`MCP_LEGACY_TOOLS_ENABLED=true` uyumluluk modunda eklenmez). Listede olmayan bir
+ad çağrılırsa hata mesajı istemciden `tools/list` çağrısını yenilemesini ister ve
+güncel araçları sayar.
 
 Kural: bir aracı yeniden adlandırırken ya da kaldırırken eski adı gizli takma ad
-olarak bırakın, `server.json` ve `pyproject.toml` sürümünü artırın.
-`tests/test_tool_compatibility.py` içindeki `PUBLISHED_TOOL_NAMES` listesinden ad
-silinmez; ad kaybolursa test başarısız olur.
+olarak bırakın, `LEGACY_TOOL_REPLACEMENTS` haritasına ekleyin, `server.json` ve
+`pyproject.toml` sürümünü artırın. `tests/test_tool_compatibility.py` içindeki
+`PUBLISHED_TOOL_NAMES` listesinden ad silinmez; ad kaybolursa test başarısız olur.
+
+## Sözleşme değişiklik sınıfları ve baseline
+
+`app/mcp/manifest.py` ve `tests/test_tool_contract.py`, üretim araç yüzeyini
+(`tests/fixtures/tool_contract_baseline.json`) üç sınıfta karşılaştırır:
+
+- **Breaking (CI engeller):** araç silme/yeniden adlandırma, zorunlu input parametresi ekleme veya opsiyonel→zorunlu yapma, input parametresi silme, tip/enum/sınır daraltma, `outputSchema` alanı veya zorunlu alanını kaldırma, `outputSchema` tip/enum genişletme (eski önbellekli doğrulayıcıyı kırar), `readOnlyHint` kaldırma.
+- **Behavioral (açık inceleme + baseline güncellemesi):** araç/parametre `description`, `title`, `instructions`, `annotations`, `_meta` değişikliği, sıralama değişimi veya yeni araç ekleme.
+- **Additive (geriye uyumlu):** yeni opsiyonel input parametresi, zorunlu input'u opsiyonel yapma, input tip/enum genişletme, `outputSchema`'ya yeni opsiyonel alan ekleme.
+
+Kontrol ve bilinçli güncelleme komutları:
+
+```bash
+python -m scripts.tool_contract --check-baseline
+python -m scripts.tool_contract --update-baseline
+python -m scripts.tool_contract --diff-live
+```
 
 ## Uyumluluk modu
 

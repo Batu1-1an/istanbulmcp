@@ -11,6 +11,7 @@ import asyncio
 import json
 from pathlib import Path
 
+from app.mcp.manifest import build_tool_manifest
 from app.mcp.server import mcp
 
 CASES_PATH = Path(__file__).resolve().parents[1] / "tests/fixtures/evals/city_questions.json"
@@ -26,7 +27,9 @@ def score_predictions(cases: list[dict], predictions: dict) -> dict:
 
 async def footprint(server=None) -> dict:
     server = server if server is not None else mcp
-    tools = [tool.model_dump(by_alias=True, exclude_none=True) for tool in await server.list_tools()]
+    listed = await server.list_tools()
+    manifest = build_tool_manifest(listed, instructions=server.instructions)
+    tools = [tool.model_dump(by_alias=True, exclude_none=True) for tool in listed]
     without_output = [{key: value for key, value in tool.items() if key != "outputSchema"} for tool in tools]
 
     def size(value) -> int:
@@ -37,7 +40,11 @@ async def footprint(server=None) -> dict:
     resources = await server.list_resources()
     prompts = await server.list_prompts()
     return {
-        "tool_count": len(tools), "definition_utf8_bytes": total,
+        "tool_count": len(tools),
+        "manifest_sha256": manifest["manifest_sha256"],
+        "tools_sha256": manifest["tools_sha256"],
+        "instructions_sha256": manifest["instructions_sha256"],
+        "definition_utf8_bytes": total,
         "definition_without_output_schema_utf8_bytes": input_only,
         "output_schema_overhead_utf8_bytes": total - input_only,
         "structured_tool_count": sum("outputSchema" in tool for tool in tools),

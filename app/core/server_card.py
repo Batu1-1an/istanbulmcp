@@ -17,6 +17,7 @@ SERVER_DESCRIPTION = (
 )
 REPOSITORY_URL = "https://github.com/Batu1-1an/istanbulmcp"
 WEBSITE_URL = "https://github.com/Batu1-1an/istanbulmcp#readme"
+SUPPORTED_PROTOCOL_VERSIONS = ["2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26"]
 
 
 def _package_version() -> str:
@@ -34,7 +35,7 @@ def build_server_card(settings: Settings) -> dict[str, Any]:
         "title": SERVER_TITLE,
         "description": SERVER_DESCRIPTION,
         "version": _package_version(),
-        "protocolVersions": ["2026-07-28", "2025-11-25", "2025-03-26"],
+        "protocolVersions": list(SUPPORTED_PROTOCOL_VERSIONS),
         "websiteUrl": WEBSITE_URL,
         "repository": {"url": REPOSITORY_URL, "source": "github"},
         "icons": [
@@ -48,6 +49,7 @@ def build_server_card(settings: Settings) -> dict[str, Any]:
             {
                 "type": "streamable-http",
                 "url": f"{base}/mcp/",
+                "supportedProtocolVersions": list(SUPPORTED_PROTOCOL_VERSIONS),
             }
         ],
         "authentication": {

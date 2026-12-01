@@ -2,11 +2,12 @@
 from __future__ import annotations
 
 from importlib import metadata
+import json
 from typing import Any
 
 from mcp.server import CacheHint, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
-from mcp.types import Icon, Tool as MCPTool, ToolAnnotations
+from mcp.types import CallToolResult, Icon, TextContent, Tool as MCPTool, ToolAnnotations
 
 from app.core.server_card import SERVER_DESCRIPTION, SERVER_TITLE, WEBSITE_URL
 from app.core.settings import Settings
@@ -44,6 +45,26 @@ LEGACY_TOOL_NAMES = (
     "istanbul_transit_line_info", "istanbul_stops_for_line",
     "istanbul_transit_disruptions", "istanbul_planned_departures",
 )
+
+LEGACY_TOOL_REPLACEMENTS = {
+    "istanbul_bbox_search": "istanbul_nearby(bbox=[min_lon,min_lat,max_lon,max_lat], types=...)",
+    "istanbul_parking_nearby": "istanbul_nearby(kind='parking', lat=..., lon=...)",
+    "istanbul_parking_by_district": "istanbul_nearby(kind='parking', district=...)",
+    "istanbul_nobetci_eczane_nearby": "istanbul_nearby(kind='pharmacy', lat=..., lon=...)",
+    "istanbul_nobetci_eczane_by_district": "istanbul_nearby(kind='pharmacy', district=...)",
+    "istanbul_istanbulkart_centers_nearby": "istanbul_nearby(kind='istanbulkart', lat=..., lon=...)",
+    "istanbul_sosyal_tesis_nearby": "istanbul_nearby(kind='social_facility', lat=..., lon=...)",
+    "istanbul_metro_stations_nearby": "istanbul_nearby(kind='metro_station', lat=..., lon=...)",
+    "istanbul_air_quality_nearby": "istanbul_nearby(kind='air_quality', lat=..., lon=...)",
+    "istanbul_iski_nearby_faults": "istanbul_nearby(kind='water_fault', lat=..., lon=...)",
+    "istanbul_iski_active_faults": "istanbul_water_status(kind='faults', district=...)",
+    "istanbul_iski_fault_by_number": "istanbul_water_status(kind='faults', fault_number=...)",
+    "istanbul_iski_dam_occupancy": "istanbul_water_status(kind='dams', dam_name=..., min_occupancy=...)",
+    "istanbul_transit_line_info": "istanbul_transit_line(line_code=..., action='info')",
+    "istanbul_stops_for_line": "istanbul_transit_line(line_code=..., action='stops')",
+    "istanbul_planned_departures": "istanbul_transit_line(line_code=..., action='departures', limit=...)",
+    "istanbul_transit_disruptions": "istanbul_transport_disruptions(operator='iett', line=...)",
+}
 
 
 TOOL_TITLES = {
@@ -96,6 +117,40 @@ def package_version() -> str:
         return "0.0.0-local"
 
 
+def _attach_deprecation_warning(result: Any, alias_name: str, replacement: str) -> Any:
+    if not isinstance(result, CallToolResult):
+        return result
+    notice = f"Deprecated tool alias '{alias_name}'; use {replacement} and refresh tools/list."
+    if isinstance(result.structured_content, dict):
+        updated = dict(result.structured_content)
+        warnings = list(updated.get("warnings") or [])
+        if notice not in warnings:
+            warnings.append(notice)
+        updated["warnings"] = warnings
+        serialized = json.dumps(updated, ensure_ascii=False, separators=(",", ":"))
+        rest = list(result.content[1:]) if result.content else []
+        return result.model_copy(update={
+            "structured_content": updated,
+            "content": [TextContent(type="text", text=serialized), *rest],
+        })
+    if result.content and isinstance(result.content[0], TextContent):
+        try:
+            payload = json.loads(result.content[0].text)
+        except ValueError:
+            return result
+        if isinstance(payload, dict):
+            updated = dict(payload)
+            warnings = list(updated.get("warnings") or [])
+            if notice not in warnings:
+                warnings.append(notice)
+            updated["warnings"] = warnings
+            serialized = json.dumps(updated, ensure_ascii=False, separators=(",", ":"))
+            return result.model_copy(update={
+                "content": [TextContent(type="text", text=serialized), *result.content[1:]],
+            })
+    return result
+
+
 class IstanbulMCPServer(MCPServer):
     hidden_tools: frozenset[str] = frozenset()
     telemetry: ToolTelemetry | None = None
@@ -116,7 +171,7 @@ class IstanbulMCPServer(MCPServer):
 
     async def _call_tool_compatible(self, name: str, arguments: dict[str, Any], context: Any = None) -> Any:
         try:
-            return await super().call_tool(name, arguments, context)
+            result = await super().call_tool(name, arguments, context)
         except ToolError as exc:
             if str(exc) != f"Unknown tool: {name}":
                 raise
@@ -124,6 +179,9 @@ class IstanbulMCPServer(MCPServer):
             raise ToolError(
                 f"Unknown tool: {name}. The tool list may be outdated; call tools/list again. Available tools: {listed}"
             ) from None
+        if name in self.hidden_tools and name in LEGACY_TOOL_REPLACEMENTS:
+            return _attach_deprecation_warning(result, name, LEGACY_TOOL_REPLACEMENTS[name])
+        return result
 
 
 def _cache_hints(settings: Settings) -> dict[str, CacheHint]:

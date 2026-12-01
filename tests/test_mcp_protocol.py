@@ -38,7 +38,7 @@ def modern_request(client, method, params=None):
     )
 
 
-@pytest.mark.parametrize("version", ["2025-03-26", "2025-11-25"])
+@pytest.mark.parametrize("version", ["2025-03-26", "2025-06-18", "2025-11-25"])
 def test_legacy_initialize_keeps_identity_capabilities_and_stateless_mode(version):
     with TestClient(create_app(), base_url="http://localhost") as client:
         response = client.post(

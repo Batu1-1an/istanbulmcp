@@ -97,9 +97,18 @@ Notlar:
 - `MCP_API_KEYS` veya `MCP_AUTH_REQUIRED=true` açıksa ChatGPT web bağlanamaz. Bu ekran statik Bearer anahtarı kabul etmez; sunucuda OAuth desteği yoktur. Public modu kullanın.
 - Custom bağlantıda araç listesi değiştiğinde [ChatGPT Plugins](https://chatgpt.com/plugins)
   üzerinden bağlantıyı açıp **Refresh** seçin; ardından yeni bir sohbet açın.
-  Bu akış yayın incelemesi gerektirmez. [Resmî yenileme adımları](https://developers.openai.com/plugins/deploy/connect-chatgpt#refresh-metadata).
+  Refresh sonrası yeni eklenen aksiyonlar varsayılan olarak kapalı gelebilir — app ayarlarından
+  açın. Bu akış yayın incelemesi gerektirmez. [Resmî yenileme adımları](https://developers.openai.com/plugins/deploy/connect-chatgpt#refresh-metadata).
 - Business, Enterprise ve Edu planlarında yönetici **Create plugins with MCPs** iznini vermeli ve plugin'i yayımlamalıdır.
 - **Add custom MCP server** seçeneği görünmüyorsa **Settings → Apps → Advanced settings** yolundan Developer mode'u açın. Plus ve Pro planlarında bu adım gerekebilir.
+
+ChatGPT bağlantı türüne göre araç güncellemelerinin yansıma şekli:
+
+| Bağlantı türü | Kim yeniler? | Kullanıcı / yönetici ne yapmalı? |
+|---|---|---|
+| Kişisel custom MCP bağlantısı | Bağlantıyı ekleyen kişi | **Plugins → Manage → Refresh** yapın, yeni aksiyonların açık olduğunu doğrulayın ve **yeni sohbet** açın. |
+| Workspace custom MCP app (Business / Enterprise / Edu) | Workspace yöneticisi / sahibi | Onay sonrası anlık görüntü donar; yönetici workspace app ayarlarından (`Tool control` / `Refresh`) yenileyip yeni aksiyonları açmalıdır, ardından kullanıcı yeni sohbet açar. |
+| OpenAI Public Plugin Directory | OpenAI continuous review | Periyodik tarama yeni/değişen araçları otomatik kontrollerden sonra yayına alır; manuel Refresh gerekmez. |
 
 ChatGPT desktop uygulaması ayrı bir MCP yolu sunar:
 
@@ -258,7 +267,7 @@ Production yüzeyi **21 salt okunur araçtır**: temel 16 araç, GTFS tarifesine
 | `istanbul_event_detail` | Seçilen `event_id` veya `performance_id` için doğrulanmış seanslar, grup fiyat teklifi, açıklama ve katılım koşulları (`EVENTS_ENABLED=true`). |
 | `istanbul_events_plan` | Tek gün için 1–3 duraklı çakışmayan etkinlik planı, bütçe toplamı ve ICS takvim çıktısı (`EVENTS_ENABLED=true`). |
 
-Sunucu hem eski (`2025-03-26`, `2025-11-25` / `initialize`) hem yeni (`2026-07-28`, `server/discover`, SEP-2549 `CacheHint`) MCP protokolüyle çalışır. Yayınlanan 21 aracın tamamı kompakt UTF-8 `ResponseEnvelope` `outputSchema`/`structuredContent` yayımlar ve domain/validasyon hatalarında `isError: true` döner. Ayrıca:
+Sunucu hem eski (`2025-03-26`, `2025-06-18`, `2025-11-25` / `initialize`) hem yeni (`2026-07-28`, `server/discover`, SEP-2549 `CacheHint`) MCP protokolüyle çalışır. Yayınlanan 21 aracın tamamı kompakt UTF-8 `ResponseEnvelope` `outputSchema`/`structuredContent` yayımlar ve domain/validasyon hatalarında `isError: true` döner. Ayrıca:
 
 - **Skills over MCP (`io.modelcontextprotocol/skills`, SEP-2640 Beta):** `skills/list`, `skills/get`, `resources/directory/read` ve SHA-256 doğrulamalı 4 iş akışı becerisi (`istanbul-events-planner`, `istanbul-transit-guide`, `istanbul-open-data-explorer`, `istanbul-city-briefing`).
 - **MCP Apps (`io.modelcontextprotocol/ui`, SEP-1865):** 3 sandboxed etkileşimli arayüz (`ui://istanbul/nearby-map`, `ui://istanbul/water-dashboard`, `ui://istanbul/events-plan`).
@@ -287,6 +296,7 @@ python3 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"
 pytest
+python -m scripts.tool_contract --check-baseline
 python -m app.main
 docker build -t istanbul-mcp:local .
 ```
@@ -301,6 +311,7 @@ Production servisi Railway üzerinde çalışır ([dağıtım notları](docs/dep
 curl -fsS https://istanbulmcp-production.up.railway.app/healthz
 curl -fsS https://istanbulmcp-production.up.railway.app/readyz
 curl -fsS https://istanbulmcp-production.up.railway.app/status
+python -m scripts.tool_contract --diff-live
 ```
 
 Canlı endpoint 10 dakikada bir otomatik kontrol edilir; ulaşılamazsa repo sahibine issue açılır ([izleme](docs/monitoring.md)). Sunucu [MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.Batu1-1an%2Fistanbul-mcp&version=latest)'de `io.github.Batu1-1an/istanbul-mcp` adıyla yayımlıdır ([yayın rehberi](docs/registry.md)).
