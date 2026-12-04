@@ -7,6 +7,26 @@ import zipfile
 from xml.etree import ElementTree
 
 CELL_REF_RE = re.compile(r"([A-Z]+)([0-9]+)")
+MAX_UNCOMPRESSED_XML_BYTES = 16 * 1024 * 1024
+_FORBIDDEN_XML_RE = re.compile(rb"<!(?:DOCTYPE|ENTITY)\b", re.IGNORECASE)
+
+
+def read_zip_xml_bounded(
+    archive: zipfile.ZipFile,
+    member: str,
+    *,
+    max_bytes: int = MAX_UNCOMPRESSED_XML_BYTES,
+) -> ElementTree.Element:
+    info = archive.getinfo(member)
+    if info.file_size > max_bytes:
+        raise ValueError(f"XLSX member '{member}' exceeds uncompressed size limit")
+    with archive.open(info, "r") as stream:
+        raw = stream.read(max_bytes + 1)
+    if len(raw) > max_bytes:
+        raise ValueError(f"XLSX member '{member}' exceeds uncompressed size limit")
+    if _FORBIDDEN_XML_RE.search(raw[:4096]):
+        raise ValueError("XLSX XML must not contain DOCTYPE or ENTITY declarations")
+    return ElementTree.fromstring(raw)
 
 
 def _local_name(tag: str) -> str:
@@ -57,7 +77,7 @@ def read_first_sheet_rows(content: bytes, *, max_rows: int = 1000, max_cells: in
                 raise ValueError("XLSX has no workbook")
             shared: list[str] = []
             if "xl/sharedStrings.xml" in names:
-                root = ElementTree.fromstring(archive.read("xl/sharedStrings.xml"))
+                root = read_zip_xml_bounded(archive, "xl/sharedStrings.xml")
                 for item in root:
                     if _local_name(item.tag) == "si":
                         shared.append("".join(item.itertext()).strip())
@@ -67,7 +87,7 @@ def read_first_sheet_rows(content: bytes, *, max_rows: int = 1000, max_cells: in
             )
             if not sheets:
                 raise ValueError("XLSX has no worksheet")
-            root = ElementTree.fromstring(archive.read(sheets[0]))
+            root = read_zip_xml_bounded(archive, sheets[0])
     except (zipfile.BadZipFile, ElementTree.ParseError, KeyError) as exc:
         raise ValueError("Malformed XLSX payload") from exc
 

@@ -7,6 +7,7 @@ from typing import Any
 
 import httpx
 
+from app.connectors.ibb_relay import IbbRelayError
 from app.core.otel import inject_trace_headers
 from app.core.rate_limit import RateLimiter
 
@@ -61,7 +62,10 @@ async def request_with_retries(
             f"{host} was unreachable recently; skipping for {remaining:.0f}s",
             request=httpx.Request(method, url),
         )
-    kwargs["timeout"] = _connect_capped(kwargs.get("timeout", client.timeout))
+    effective_timeout = _connect_capped(kwargs.get("timeout", client.timeout))
+    kwargs["timeout"] = effective_timeout
+    read_budget = effective_timeout.read
+    started = _clock()
     if "headers" in kwargs and isinstance(kwargs["headers"], dict):
         kwargs["headers"] = inject_trace_headers(kwargs["headers"])
     elif "headers" not in kwargs:
@@ -76,8 +80,12 @@ async def request_with_retries(
             if host:
                 _unreachable_until[host] = _clock() + UNREACHABLE_HOST_COOLDOWN_SECONDS
             raise
-        except (httpx.TimeoutException, httpx.TransportError):
+        except IbbRelayError:
+            raise
+        except (httpx.TimeoutException, httpx.TransportError) as exc:
             if attempt >= attempts:
+                raise
+            if isinstance(exc, httpx.TimeoutException) and read_budget is not None and (_clock() - started) >= read_budget:
                 raise
             await sleep_fn(0.0)
             continue

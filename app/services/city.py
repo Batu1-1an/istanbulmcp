@@ -58,6 +58,8 @@ WIFI_LOCATIONS_RESOURCE_ID = "5d0a0b1e-9e56-4038-b966-7d3e7b46f882"
 LIBRARY_LOCATIONS_RESOURCE_ID = "2ee4476c-9984-43de-96de-7aeda4da9aee"
 CKAN_POINT_PREFETCH_LIMIT = 100
 MOBILITY_COMPONENT_TIMEOUT_SECONDS = 5.0
+MOBILITY_SOURCE_TIMEOUT_SECONDS = 10.0
+CITY_SERVICES_COMPONENT_TIMEOUT_SECONDS = 10.0
 
 @dataclass
 class _CityRefresh:
@@ -305,42 +307,70 @@ class CityService:
         gtfs_source = self._unavailable_gtfs_source()
         gtfs_cached: CachedSourceData | None = None
         air_failed = False
-        parking = await self.parking_nearby(lat=resolved.lat, lon=resolved.lon, radius_m=radius_m, limit=safe_limit)
-        metro = await self.metro_stations_nearby(lat=resolved.lat, lon=resolved.lon, radius_m=radius_m, limit=safe_limit)
-        traffic = await self.traffic_status()
-
         public_stops: list[dict[str, Any]] = []
         air_quality_stations: list[dict[str, Any]] = []
-        try:
-            public_stops, gtfs_source, gtfs_cached = await self._public_transport_stops_nearby(
-                lat=resolved.lat, lon=resolved.lon, radius_m=radius_m, limit=safe_limit + 1,
-            )
+
+        async def _bounded_envelope(label: str, coro) -> dict[str, Any]:
+            try:
+                return await asyncio.wait_for(coro, timeout=MOBILITY_SOURCE_TIMEOUT_SECONDS)
+            except asyncio.TimeoutError:
+                return error_envelope(
+                    summary=f"{label} source timed out after {MOBILITY_SOURCE_TIMEOUT_SECONDS:g} seconds.",
+                    warning=f"{label} source timed out after {MOBILITY_SOURCE_TIMEOUT_SECONDS:g} seconds.",
+                    sources=[CITY_SOURCE],
+                    code="source_timeout",
+                    temporary=True,
+                )
+
+        async def _bounded_gtfs():
+            try:
+                return await asyncio.wait_for(
+                    self._public_transport_stops_nearby(
+                        lat=resolved.lat, lon=resolved.lon, radius_m=radius_m, limit=safe_limit + 1,
+                    ),
+                    timeout=min(self.settings.gtfs_stops_load_timeout_seconds, MOBILITY_SOURCE_TIMEOUT_SECONDS),
+                ), None
+            except asyncio.TimeoutError:
+                return None, f"Public transport GTFS stops timed out within the {min(self.settings.gtfs_stops_load_timeout_seconds, MOBILITY_SOURCE_TIMEOUT_SECONDS):g} second load budget."
+            except Exception as exc:
+                return None, f"Public transport GTFS stops unavailable: {type(exc).__name__}."
+
+        async def _bounded_air():
+            try:
+                rows = await asyncio.wait_for(
+                    self._air_quality_stations_nearby_summary(
+                        lat=resolved.lat,
+                        lon=resolved.lon,
+                        radius_m=min(radius_m, self.settings.max_radius_m),
+                        limit=min(safe_limit, 3) + 1,
+                    ),
+                    timeout=MOBILITY_COMPONENT_TIMEOUT_SECONDS,
+                )
+                return rows, None
+            except asyncio.TimeoutError:
+                return None, f"Air quality station source timed out after {MOBILITY_COMPONENT_TIMEOUT_SECONDS:g} seconds."
+            except Exception as exc:
+                return None, f"Air quality station source unavailable: {type(exc).__name__}."
+
+        parking, metro, traffic, (gtfs_res, gtfs_warn), (air_res, air_warn) = await asyncio.gather(
+            _bounded_envelope("parking", self.parking_nearby(lat=resolved.lat, lon=resolved.lon, radius_m=radius_m, limit=safe_limit)),
+            _bounded_envelope("metro", self.metro_stations_nearby(lat=resolved.lat, lon=resolved.lon, radius_m=radius_m, limit=safe_limit)),
+            _bounded_envelope("traffic", self.traffic_status()),
+            _bounded_gtfs(),
+            _bounded_air(),
+        )
+        if gtfs_res is not None:
+            public_stops, gtfs_source, gtfs_cached = gtfs_res
             warnings.extend(self._gtfs_warnings(gtfs_cached))
-        except asyncio.TimeoutError:
-            warnings.append(
-                f"Public transport GTFS stops timed out within the {self.settings.gtfs_stops_load_timeout_seconds:g} second load budget."
-            )
-        except Exception as exc:
-            warnings.append(f"Public transport GTFS stops unavailable: {type(exc).__name__}.")
-        try:
-            air_quality_stations = await asyncio.wait_for(
-                self._air_quality_stations_nearby_summary(
-                    lat=resolved.lat,
-                    lon=resolved.lon,
-                    radius_m=min(radius_m, self.settings.max_radius_m),
-                    limit=min(safe_limit, 3) + 1,
-                ),
-                timeout=MOBILITY_COMPONENT_TIMEOUT_SECONDS,
-            )
+        elif gtfs_warn:
+            warnings.append(gtfs_warn)
+        if air_res is not None:
+            air_quality_stations = air_res
             warnings.append("Air quality in mobility summaries includes station locations only; use istanbul_nearby(kind=air_quality) for latest readings.")
-        except asyncio.TimeoutError:
+        else:
             air_failed = True
-            warnings.append(
-                f"Air quality station source timed out after {MOBILITY_COMPONENT_TIMEOUT_SECONDS:g} seconds."
-            )
-        except Exception as exc:
-            air_failed = True
-            warnings.append(f"Air quality station source unavailable: {type(exc).__name__}.")
+            if air_warn:
+                warnings.append(air_warn)
 
         for label, envelope in (("parking", parking), ("metro", metro), ("traffic", traffic)):
             warnings.extend(f"{label}: {warning}" for warning in envelope.get("warnings", []))
@@ -453,25 +483,68 @@ class CityService:
                              url="https://data.ibb.gov.tr", scope="radius", coverage_status="unavailable")
         library_source = Source(name="IBB Open Data Portal - Library locations", resource_id=LIBRARY_LOCATIONS_RESOURCE_ID,
                                 url="https://data.ibb.gov.tr", scope="district", coverage_status="unavailable")
-        if resolved is not None:
+        async def _load_wifi():
+            if resolved is None:
+                return None, None
             try:
-                wifi = await self._wifi_nearby(lat=resolved.lat, lon=resolved.lon, radius_m=radius_m, limit=safe_limit + 1)
-                wifi_source.coverage_status = "checked"
+                rows = await asyncio.wait_for(
+                    self._wifi_nearby(lat=resolved.lat, lon=resolved.lon, radius_m=radius_m, limit=safe_limit + 1),
+                    timeout=CITY_SERVICES_COMPONENT_TIMEOUT_SECONDS,
+                )
+                return rows, None
+            except asyncio.TimeoutError:
+                return None, f"WiFi locations timed out after {CITY_SERVICES_COMPONENT_TIMEOUT_SECONDS:g} seconds."
             except Exception as exc:
-                failed = True
-                warnings.append(f"WiFi locations unavailable: {type(exc).__name__}.")
-        if district_name:
+                return None, f"WiFi locations unavailable: {type(exc).__name__}."
+
+        async def _load_libraries():
+            if not district_name:
+                return None, None
             try:
-                libraries = await self._libraries_for_district(district_name, limit=safe_limit + 1)
+                rows = await asyncio.wait_for(
+                    self._libraries_for_district(district_name, limit=safe_limit + 1),
+                    timeout=CITY_SERVICES_COMPONENT_TIMEOUT_SECONDS,
+                )
+                return rows, None
+            except asyncio.TimeoutError:
+                return None, f"Library locations timed out after {CITY_SERVICES_COMPONENT_TIMEOUT_SECONDS:g} seconds."
+            except Exception as exc:
+                return None, f"Library locations unavailable: {type(exc).__name__}."
+
+        async def _load_cultural():
+            if not district_name:
+                return None, None
+            try:
+                rows, src = await asyncio.wait_for(
+                    self._cultural_centres_for_district(district_name, limit=safe_limit),
+                    timeout=CITY_SERVICES_COMPONENT_TIMEOUT_SECONDS,
+                )
+                return (rows, src), None
+            except asyncio.TimeoutError:
+                return None, f"Cultural-centre records timed out after {CITY_SERVICES_COMPONENT_TIMEOUT_SECONDS:g} seconds."
+            except Exception as exc:
+                return None, f"Cultural-centre records unavailable: {type(exc).__name__}."
+
+        (wifi_res, wifi_err), (lib_res, lib_err), (cult_res, cult_err) = await asyncio.gather(
+            _load_wifi(), _load_libraries(), _load_cultural(),
+        )
+        if resolved is not None:
+            if wifi_res is not None:
+                wifi = wifi_res
+                wifi_source.coverage_status = "checked"
+            elif wifi_err:
+                failed = True
+                warnings.append(wifi_err)
+        if district_name:
+            if lib_res is not None:
+                libraries = lib_res
                 library_source.coverage_status = "checked"
                 warnings.append("Library results are district-level address records, not radius-precise coordinates.")
-            except Exception as exc:
+            elif lib_err:
                 failed = True
-                warnings.append(f"Library locations unavailable: {type(exc).__name__}.")
-            try:
-                cultural_centres, cultural_source = await self._cultural_centres_for_district(
-                    district_name, limit=safe_limit,
-                )
+                warnings.append(lib_err)
+            if cult_res is not None:
+                cultural_centres, cultural_source = cult_res
                 cultural_source.coverage_status = "checked"
                 warnings.append("Cultural-centre results are address-search records, not verified coordinates.")
                 if cultural_source.matched_total == 0:
@@ -480,11 +553,11 @@ class CityService:
                     warnings.append(
                         f"Skipped {cultural_source.skipped_total} cultural-centre row(s) with missing name or district."
                     )
-            except Exception as exc:
+            elif cult_err:
                 failed = True
                 cultural_source = Source(name="IBB Open Data Portal - Cultural centres", url="https://data.ibb.gov.tr",
                                          scope="district", coverage_status="unavailable")
-                warnings.append(f"Cultural-centre records unavailable: {type(exc).__name__}.")
+                warnings.append(cult_err)
         else:
             warnings.append("Libraries and cultural centres require a known place with district metadata; coordinate-only queries return WiFi only.")
 

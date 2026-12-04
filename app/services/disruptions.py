@@ -29,6 +29,7 @@ SUPPORTED_MODES = (
 )
 SUPPORTED_OPERATORS = ("iett", "metro_istanbul", "sehir_hatlari", "marmaray")
 UNSUPPORTED_OPERATORS_LIMIT = "unsupported_live_operators=İDO,Turyol,Dentur,minibus,taksi-dolmus"
+DISRUPTION_SOURCE_TIMEOUT_SECONDS = 12.0
 
 
 @dataclass(frozen=True)
@@ -222,7 +223,10 @@ class TransportDisruptionService:
         checked_at = utc_now_iso()
 
         async def load() -> list[dict[str, Any]]:
-            raw_rows = await spec.fetch()
+            raw_rows = await asyncio.wait_for(
+                spec.fetch(),
+                timeout=min(self.settings.request_timeout_seconds, DISRUPTION_SOURCE_TIMEOUT_SECONDS),
+            )
             return self._normalize_rows(spec, raw_rows)
 
         try:

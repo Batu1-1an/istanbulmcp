@@ -165,10 +165,17 @@ class McpAbuseGuardMiddleware:
             await limiter.release()
 
     def _should_guard(self, scope: Scope) -> bool:
-        return (scope.get("type") == "http" and scope.get("method") in {"POST", "GET"}
-                and scope.get("path") in {"/mcp", "/mcp/"})
+        if scope.get("type") != "http":
+            return False
+        path = scope.get("path")
+        method = scope.get("method")
+        if path in {"/mcp", "/mcp/"}:
+            return method in {"POST", "GET"}
+        return path == "/status" and method == "GET"
 
     def _is_notification_stream(self, scope: Scope) -> bool:
+        if scope.get("path") not in {"/mcp", "/mcp/"}:
+            return False
         if scope.get("method") == "GET":
             return True
         # The SDK rejects a modern request whose Mcp-Method header differs from

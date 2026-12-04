@@ -37,9 +37,9 @@ class Settings:
     iski_request_timeout_seconds: float = 5.0
     iski_request_attempts: int = 1
     iski_api_base_url: str = "https://iskiapi.iski.istanbul/api"
-    iski_api_bearer_token: str | None = None
+    iski_api_bearer_token: str | None = field(default=None, repr=False)
     iski_relay_base_url: str | None = None
-    iski_relay_token: str | None = None
+    iski_relay_token: str | None = field(default=None, repr=False)
     iski_relay_timeout_seconds: float = 15.0
     iski_faults_snapshot_json: str | None = None
     iski_dams_snapshot_json: str | None = None
@@ -125,9 +125,9 @@ class Settings:
     transport_notice_rate_capacity: int = 2
     transport_notice_rate_refill_per_second: float = 0.5
     transport_notice_rate_max_wait_seconds: float = 0.2
-    marmaray_api_basic_token: str | None = None
+    marmaray_api_basic_token: str | None = field(default=None, repr=False)
     sehir_hatlari_relay_url: str | None = None
-    sehir_hatlari_relay_token: str | None = None
+    sehir_hatlari_relay_token: str | None = field(default=None, repr=False)
     ibb_relay_base_url: str | None = None
     ibb_relay_token: str | None = field(default=None, repr=False)
     source_cache_max_entries: int = 1024

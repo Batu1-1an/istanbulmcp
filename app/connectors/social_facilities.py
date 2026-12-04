@@ -576,11 +576,13 @@ class SocialFacilitiesClient:
 
     @staticmethod
     def parse_xlsx(content: bytes) -> tuple[list[dict[str, Any]], str | None]:
+        from app.connectors.xlsx import read_zip_xml_bounded
+
         try:
             with zipfile.ZipFile(io.BytesIO(content)) as archive:
                 shared: list[str] = []
                 if "xl/sharedStrings.xml" in archive.namelist():
-                    root = ElementTree.fromstring(archive.read("xl/sharedStrings.xml"))
+                    root = read_zip_xml_bounded(archive, "xl/sharedStrings.xml")
                     shared = ["".join(node.itertext()) for node in root]
                 sheet_name = "xl/worksheets/sheet1.xml"
                 if sheet_name not in archive.namelist():
@@ -588,8 +590,8 @@ class SocialFacilitiesClient:
                     if not candidates:
                         raise SocialFacilitiesPayloadError("XLSX has no worksheet")
                     sheet_name = sorted(candidates)[0]
-                root = ElementTree.fromstring(archive.read(sheet_name))
-        except (zipfile.BadZipFile, ElementTree.ParseError, KeyError) as exc:
+                root = read_zip_xml_bounded(archive, sheet_name)
+        except (zipfile.BadZipFile, ElementTree.ParseError, KeyError, ValueError) as exc:
             raise SocialFacilitiesPayloadError("Invalid social-facility XLSX payload") from exc
         rows: list[list[str]] = []
         for row_node in root.iter():

@@ -22,6 +22,7 @@ from app.core.http_logging import JsonRequestLogMiddleware
 from app.core.loop_watchdog import EventLoopWatchdog, validate_watchdog_settings
 from app.core.mcp_transport import McpJsonRpcGuard
 from app.core.otel import configure_otel
+from app.core.security_headers import SecurityHeadersMiddleware
 from app.core.server_card import (
     AI_CATALOG_MEDIA_TYPE,
     SERVER_CARD_MEDIA_TYPE,
@@ -30,6 +31,7 @@ from app.core.server_card import (
 )
 from app.core.settings import get_settings
 from app.core.status import build_status
+from app.mcp.manifest import build_tool_manifest, manifest_summary
 from app.mcp.registry import create_mcp_server
 from app.services.datastore_sql import validate_sql_settings
 from app.services.events import keep_events_fresh, validate_events_settings
@@ -61,7 +63,15 @@ async def status(request):
         abuse_guard["concurrency"] = request.app.state.mcp_concurrency_limiter.snapshot()
     if hasattr(request.app.state, "mcp_listen_limiter"):
         abuse_guard["listen_streams"] = request.app.state.mcp_listen_limiter.snapshot()
-    tools = await request.app.state.mcp_server.list_tools()
+    cached_surface = getattr(request.app.state, "cached_status_surface", None)
+    if cached_surface is None:
+        tools = await request.app.state.mcp_server.list_tools()
+        tool_manifest = manifest_summary(
+            build_tool_manifest(tools, instructions=request.app.state.mcp_server.instructions)
+        )
+        cached_surface = (tools, tool_manifest)
+        request.app.state.cached_status_surface = cached_surface
+    tools, tool_manifest = cached_surface
     telemetry = request.app.state.mcp_server.telemetry
     payload = await asyncio.to_thread(
         build_status,
@@ -69,7 +79,7 @@ async def status(request):
         abuse_guard=abuse_guard,
         tools=tools,
         tool_metrics=telemetry.snapshot() if telemetry is not None else None,
-        instructions=request.app.state.mcp_server.instructions,
+        tool_manifest=tool_manifest,
     )
     return JSONResponse(payload)
 
@@ -192,6 +202,7 @@ def create_app() -> Starlette:
             )),
         ],
         middleware=[
+            Middleware(SecurityHeadersMiddleware),
             Middleware(JsonRequestLogMiddleware),
             Middleware(ApiKeyAuthMiddleware, keys=settings.mcp_api_keys),
             Middleware(

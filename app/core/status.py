@@ -56,10 +56,12 @@ TOOL_SOURCES = {
 
 def build_status(settings: Settings, *, abuse_guard: dict[str, Any] | None = None, tools=None,
                  tool_metrics: dict[str, Any] | None = None,
-                 instructions: str | None = None) -> dict[str, Any]:
+                 instructions: str | None = None,
+                 tool_manifest: dict[str, Any] | None = None) -> dict[str, Any]:
     tool_list = list(tools or [])
     inventory = _tool_inventory(tool_list)
-    tool_manifest = manifest_summary(build_tool_manifest(tool_list, instructions=instructions))
+    if tool_manifest is None:
+        tool_manifest = manifest_summary(build_tool_manifest(tool_list, instructions=instructions))
     return {
         "ok": True,
         "service": settings.app_name,

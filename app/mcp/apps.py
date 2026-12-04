@@ -55,7 +55,7 @@ function applyHostContext(ctx){
   const vars=ctx.styles&&ctx.styles.variables;
   if(vars&&typeof vars==="object"){
     for(const [k,v] of Object.entries(vars)){
-      if(typeof k==="string"&&k.startsWith("--")&&typeof v==="string"){
+      if(typeof k==="string"&&k.startsWith("--")&&k.length<=64&&typeof v==="string"&&v.length<=128&&!/url\\s*\\(|expression\\s*\\(|;/i.test(v)){
         document.documentElement.style.setProperty(k,v);
       }
     }
@@ -97,6 +97,7 @@ document.addEventListener("click",ev=>{
   postRpc({jsonrpc:"2.0",id:rpcSeq++,method:"ui/open-link",params:{url}});
 });
 window.addEventListener("message",ev=>{
+  if(ev.source!==window.parent)return;
   const msg=ev.data;
   if(!msg||typeof msg!=="object")return;
   if(msg.id===initId&&msg.result){

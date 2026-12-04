@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 import json
 import logging
 import threading
+import time
 from typing import Any
 
 import httpx
@@ -42,7 +43,10 @@ RELAY_ERRORS: dict[str, type[httpx.TransportError]] = {
     "read_timeout": httpx.ReadTimeout,
 }
 POOL_LIMITS = httpx.Limits(max_connections=40, max_keepalive_connections=20, keepalive_expiry=30.0)
+RELAY_COOLDOWN_SECONDS = 15.0
+RELAY_CIRCUIT_BREAKER_THRESHOLD = 2
 
+_clock = time.monotonic
 _shared_pool: tuple[tuple[str | None, str | None], httpx.AsyncClient] | None = None
 _health_lock = threading.Lock()
 _health_state: dict[str, Any] = {
@@ -53,6 +57,7 @@ _health_state: dict[str, Any] = {
     "last_error_status": None,
     "consecutive_failures": 0,
     "fallback_direct_count": 0,
+    "circuit_open_until": 0.0,
 }
 
 
@@ -64,11 +69,17 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _circuit_remaining_seconds() -> float:
+    with _health_lock:
+        return max(0.0, float(_health_state["circuit_open_until"]) - _clock())
+
+
 def _record_relay_ok() -> None:
     with _health_lock:
         _health_state["status"] = "healthy"
         _health_state["last_ok_at"] = _now_iso()
         _health_state["consecutive_failures"] = 0
+        _health_state["circuit_open_until"] = 0.0
 
 
 def _record_relay_failure(kind: str, *, status_code: int | None, target_host: str, fallback: bool = False) -> None:
@@ -78,8 +89,11 @@ def _record_relay_failure(kind: str, *, status_code: int | None, target_host: st
         _health_state["last_error_kind"] = kind
         _health_state["last_error_status"] = status_code
         _health_state["consecutive_failures"] += 1
+        if _health_state["consecutive_failures"] >= RELAY_CIRCUIT_BREAKER_THRESHOLD:
+            _health_state["circuit_open_until"] = _clock() + RELAY_COOLDOWN_SECONDS
         if fallback:
             _health_state["fallback_direct_count"] += 1
+        circuit_open = _clock() < float(_health_state["circuit_open_until"])
     logger.warning(
         json.dumps(
             {
@@ -88,6 +102,7 @@ def _record_relay_failure(kind: str, *, status_code: int | None, target_host: st
                 "status": status_code,
                 "target_host": target_host,
                 "fallback_direct": fallback,
+                "circuit_open": circuit_open,
             },
             separators=(",", ":"),
         )
@@ -96,6 +111,7 @@ def _record_relay_failure(kind: str, *, status_code: int | None, target_host: st
 
 def relay_health_snapshot(*, enabled: bool) -> dict[str, Any]:
     with _health_lock:
+        circuit_open = enabled and _clock() < float(_health_state["circuit_open_until"])
         return {
             "enabled": enabled,
             "status": _health_state["status"] if enabled else "disabled",
@@ -105,6 +121,7 @@ def relay_health_snapshot(*, enabled: bool) -> dict[str, Any]:
             "last_error_status": _health_state["last_error_status"],
             "consecutive_failures": _health_state["consecutive_failures"],
             "fallback_direct_count": _health_state["fallback_direct_count"],
+            "circuit_open": circuit_open,
         }
 
 
@@ -118,6 +135,7 @@ def reset_relay_health() -> None:
             last_error_status=None,
             consecutive_failures=0,
             fallback_direct_count=0,
+            circuit_open_until=0.0,
         )
 
 
@@ -153,6 +171,14 @@ class IbbRelayTransport(httpx.AsyncBaseTransport):
         url = request.url
         if url.scheme != "https" or url.host not in RELAY_HOSTS or url.port not in (None, 443):
             return await self.inner.handle_async_request(request)
+        remaining = _circuit_remaining_seconds()
+        if remaining > 0:
+            if url.host in DIRECT_FALLBACK_HOSTS:
+                return await self.inner.handle_async_request(request)
+            raise IbbRelayError(
+                f"IBB relay circuit open for {url.host}; skipping for {remaining:.0f}s",
+                request=request,
+            )
         relay_url = self.base_url.copy_with(
             raw_path=self.base_url.raw_path.rstrip(b"/") + b"/" + url.host.encode("ascii") + url.raw_path
         )

@@ -211,3 +211,52 @@ async def test_relay_detects_unauthorized_and_recovers_on_success() -> None:
     assert snap["status"] == "healthy"
     assert snap["consecutive_failures"] == 0
     assert snap["last_ok_at"] is not None
+
+
+@pytest.mark.asyncio
+async def test_relay_504_is_not_retried_and_opens_circuit_breaker(monkeypatch) -> None:
+    from app.connectors import ibb_relay
+
+    now = 5000.0
+    monkeypatch.setattr(ibb_relay, "_clock", lambda: now)
+    reset_relay_health()
+    calls = 0
+    fail = True
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if request.url.host == "relay.example" and fail:
+            return httpx.Response(504, headers={"server": "BunnyCDN-TR1-1"})
+        return httpx.Response(200, json={"ok": True})
+
+    async with relay_client(handler) as client:
+        # 1st call fails once — NOT retried 3x by request_with_retries.
+        with pytest.raises(IbbRelayError, match="relay_edge_5xx"):
+            await request_with_retries(client, "GET", "https://api.ibb.gov.tr/ispark/Park", attempts=3)
+        assert calls == 1
+        assert relay_health_snapshot(enabled=True)["circuit_open"] is False
+
+        # 2nd consecutive failure opens the circuit breaker.
+        with pytest.raises(IbbRelayError, match="relay_edge_5xx"):
+            await request_with_retries(client, "GET", "https://api.ibb.gov.tr/ispark/Park", attempts=3)
+        assert calls == 2
+        assert relay_health_snapshot(enabled=True)["circuit_open"] is True
+
+        # 3rd call while circuit is open fails fast without touching the relay.
+        with pytest.raises(IbbRelayError, match="circuit open"):
+            await request_with_retries(client, "GET", "https://api.ibb.gov.tr/ispark/Park", attempts=3)
+        assert calls == 2
+
+        # Direct fallback hosts bypass the open relay circuit cleanly.
+        direct = await client.get("https://www.tcddtasimacilik.gov.tr/marmaray/tr/son_dakika")
+        assert direct.status_code == 200 and calls == 3
+
+        # After cooldown, relay recovers and closes the circuit.
+        now += ibb_relay.RELAY_COOLDOWN_SECONDS + 1.0
+        fail = False
+        recovered = await request_with_retries(client, "GET", "https://api.ibb.gov.tr/ispark/Park", attempts=3)
+        assert recovered.status_code == 200
+        assert calls == 4
+        assert relay_health_snapshot(enabled=True)["circuit_open"] is False
+        assert relay_health_snapshot(enabled=True)["status"] == "healthy"
